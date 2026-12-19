@@ -1,0 +1,33 @@
+# Optic — Android network camera development build
+
+This project is native Kotlin/Compose, independent of the browser demonstration. There is no cloud service. Requires Android 12+ (API 31), a camera with a compatible 16:9 stream, and hardware AVC encoding. Targets API 35, intended to run on Android 16 but not validated on that OS or Samsung hardware. This is a development prototype, not a certified ONVIF product.
+
+## Installation
+
+1. Download Optic-debug.apk on the phone. Open with Files. Only authorize installation from the specific source if you trust the build, then turn that authorization off. If device policy prevents installation, build from source in Android Studio on a machine you trust. Alternatively use `adb install -r Optic-debug.apk` with an authorized USB debugging connection. A build signed with a different debug key requires uninstalling the previous version and resetting credentials.
+2. Grant camera access. Enable Android Auto rotate for portrait and landscape controls. Tap the camera icon for lens selection. Tap the preview for focus. Tap the frame rate or resolution to set the preset before streaming. The external AVC feed uses sensor-native orientation (mount in landscape or rotate the source in OBS); rotating the UI does not renegotiate the network stream.
+3. In Settings choose a username, a unique random ASCII password (at least 12 characters), distinct RTSP and HTTP ports and, optionally, one allowed PC IPv4 address. Save. Connect both devices to trusted Wi-Fi. Start with 720p30 and 4–6 Mbps, or 1080p30 at 8 Mbps. Prefer stable 5 GHz. 2.4 GHz works with sufficient bandwidth. The red button starts/stops the server, not a file recording. Allow notification access to see the foreground stop action. The Stream tab shows the IP and copyable endpoints. See WINDOWS.md.
+4. Close the stream when done. A partial wake lock is held during foreground service operation; the display can sleep. Returning to the preview may cause a brief gap as Camera2 reconfigures outputs. The service polls Wi-Fi IPv4 every two seconds. On address loss it releases the encoder and servers, then recreates them on return. Clients must reconnect; after DHCP changes update addresses or re-pair. OS termination, permission loss and thermal shutdown require manual restart.
+
+## Camera behavior
+
+Only camera IDs exposed as independently openable by CameraManager are offered. Hidden physical modules are not forced open. Logical zoom can trigger vendor lens switching. Manual focus uses AF OFF and the lens-reported minimum focus distance, with a quadratic control and steps of 1/1000 of lens travel. Left is infinity; right is closest. Reported metres are estimates only on calibrated/approximately calibrated lenses. For blurry close shots switch to the main wide lens, move back, try Single AF & lock, then hold the distance and fine-tune. Fixed-focus optics cannot move. Avoid digital zoom when judging sharpness.
+
+Manual exposure switches off AE for both ISO and shutter; shutter duration is capped by frame interval. Exposure compensation and AE lock operate under auto. WB color temperature is an approximate gain mapping, not factory-calibrated Kelvin. Stabilization options are mutually exclusive. Output size/FPS options are derived from standard camera stream maps and AE ranges, not constrained high-speed sessions. Hardware codec and concurrent session acceptance are checked at launch; try lower settings if rejected. FPS is a target; bitrate is encoder throughput, not delivered network speed. No measured network latency. No audio, HEVC, file recording, remote PTZ/imaging, dynamic profile editing, calibrated color processing or independent brightness/contrast/saturation/sharpness. Only network settings and the device UUID persist.
+
+## Architecture and security
+
+- Engine.kt: Camera2 session, sensor readback, capture controls, surface-input MediaCodec and dedicated drain thread. Preview and encoder share capture requests, not a second transcoder. No muxer needed for RTP.
+- Rtsp.kt: RTSP, Digest challenge, bounded per-client queues, RTP H.264 FU-A and RTCP sender reports, UDP and TCP interleaving. Slow clients can lose frames. Onvif.kt: WS-Discovery and fixed-profile SOAP subset. Not a complete Profile S implementation.
+- CameraService.kt: foreground lifecycle, network monitoring and user configuration. The Digest verifier is protected by an Android Keystore AES-GCM key, not a stored plaintext password. Digest MD5 is legacy interoperability authentication, not encryption. Control metadata, discovery and video can be observed on the LAN. Use an isolated trusted network, a strong unique password and the IPv4 restriction. Never forward these ports or use public Wi-Fi. Do not deploy this debug build for sensitive video.
+- MainActivity.kt and Panels.kt: Compose UI. The separate website has a sample still and optional browser MediaStream preview/recording, not Android network services.
+
+## Building
+
+Open the extracted Optic directory in Android Studio (Meerkat or newer), install Android SDK Platform 35, Platform Tools and Build Tools 35.0.0. Use JDK 17 and the included Gradle wrapper. Allow dependency download on first sync. Run on an authorized phone with USB debugging, or execute `./gradlew testDebugUnitTest assembleDebug` (`gradlew.bat testDebugUnitTest assembleDebug` on Windows). The APK is under app/build/outputs/apk/debug/. For release use Build → Generate Signed Bundle / APK → APK → app → create or select a private keystore → release. Back up your signing key offline and never include it in source control. `./gradlew assembleRelease` alone produces an unsigned APK. Review security and complete hardware validation before distributing.
+
+## Validation checklist (physical tests outstanding)
+
+- Record model, build fingerprint, camera ID, allowed sizes/ranges. Check rotation twice with and without a viewer. Compare focused charts at near/far endpoints; verify ISO and shutter readback and visible brightness in the received stream. Switch between all listed lenses while stopped.
+- Verify Digest challenge, correct credentials, rejection of wrong credentials and IPv4 filtering. Inspect discovery, pairing, Windows Camera frames and OBS UDP/TCP independently as in WINDOWS.md.
+- Run 720p and 1080p at 30/60 where listed, then higher resolutions. Measure dropped frames and end-to-end delay from an independent clock. Monitor temperature, throttling, battery and memory over multiple hours. Lock/unlock phone, disable/restore Wi-Fi and renew DHCP, verify reconnection. Check that stopping via notification releases the camera in background. No audio is expected.
